@@ -17,7 +17,7 @@
       "package": "com.anonymous.nexora"
     },
     "web": {
-      "output": "server",
+      "output": "static",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
