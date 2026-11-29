@@ -30,7 +30,8 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
-      ]
+      ],
+      "expo-image"
     ],
     "extra": {
       "apiUrl": "https://native-app-x5bs.onrender.com/api",

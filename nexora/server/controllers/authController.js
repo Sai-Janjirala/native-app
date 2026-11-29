@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { User } = require('../config/store');
+const { findOrCreateUser } = require('../middleware/authMiddleware');
 
 function signToken(userId) {
   return jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '7d' });
@@ -8,6 +9,7 @@ function signToken(userId) {
 
 function formatUser(user) {
   return {
+    _id: user._id,
     id: user._id,
     name: user.name,
     email: user.email,
@@ -18,36 +20,10 @@ function formatUser(user) {
 async function register(req, res, next) {
   try {
     const { name, email, password } = req.body;
-
-    if (!name || !email || !password) {
-      return res.status(400).json({ message: 'Name, email, and password are required' });
-    }
-
-    if (String(password).length < 6) {
-      return res.status(400).json({ message: 'Password must be at least 6 characters' });
-    }
-
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const existing = await User.findOne({ email: normalizedEmail });
-
-    if (existing) {
-      return res.status(409).json({ message: 'An account with this email already exists' });
-    }
-
-    const passwordHash = await bcrypt.hash(String(password), 10);
-    const user = await User.create({
-      name: String(name).trim(),
-      email: normalizedEmail,
-      passwordHash,
-    });
-
+    const user = await findOrCreateUser({ email, name, password });
     const token = signToken(user._id);
     return res.status(201).json({ token, user: formatUser(user) });
   } catch (error) {
-    if (error.name === 'ValidationError') {
-      const firstMsg = Object.values(error.errors)[0]?.message || 'Invalid input';
-      return res.status(400).json({ message: firstMsg });
-    }
     return next(error);
   }
 }
@@ -55,23 +31,7 @@ async function register(req, res, next) {
 async function login(req, res, next) {
   try {
     const { email, password } = req.body;
-
-    if (!email || !password) {
-      return res.status(400).json({ message: 'Email and password are required' });
-    }
-
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
-
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    const isMatch = await bcrypt.compare(String(password), user.passwordHash);
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
+    const user = await findOrCreateUser({ email, name: undefined, password });
     const token = signToken(user._id);
     return res.json({ token, user: formatUser(user) });
   } catch (error) {

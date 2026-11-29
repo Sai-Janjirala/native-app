@@ -5,17 +5,18 @@ import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import AppTabs from '@/components/app-tabs';
-import { AuthScreen } from '@/components/auth-screen';
 import { Colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 
 SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
-  const { user, isLoading } = useAuth();
+  const { isLoading } = useAuth();
 
   useEffect(() => {
-    if (!isLoading) SplashScreen.hideAsync();
+    if (!isLoading) {
+      SplashScreen.hideAsync();
+    }
   }, [isLoading]);
 
   if (isLoading) {
@@ -26,17 +27,27 @@ function RootNavigator() {
     );
   }
 
-  return user ? <AppTabs /> : <AuthScreen />;
+  return <AppTabs />;
 }
 
 export default function RootLayout() {
-  useEffect(() => {
-    if (!isLoading) SplashScreen.hideAsync();
-  }, [isLoading]);
-
   return (
-    <View style={styles.loader}>
-      <ActivityIndicator size="large" color={Colors.light.primary} />
-    </View>
+    <DefaultTheme>
+      <ThemeProvider>
+        <StatusBar style="auto" />
+        <AuthProvider>
+          <RootNavigator />
+        </AuthProvider>
+      </ThemeProvider>
+    </DefaultTheme>
   );
 }
+
+const styles = StyleSheet.create({
+  loader: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: Colors.light.background,
+  },
+});
