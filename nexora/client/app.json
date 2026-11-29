@@ -14,7 +14,8 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.anonymous.nexora"
+      "package": "com.anonymous.nexora",
+      "newArchEnabled": false
     },
     "web": {
       "output": "server",
@@ -45,13 +46,13 @@
       }
     },
     "experiments": {
-      "reactCompiler": true
+      "reactCompiler": false
     },
     "runtimeVersion": {
       "policy": "appVersion"
     },
     "updates": {
-      "enabled": true,
+      "enabled": false,
       "checkAutomatically": "ON_LOAD",
       "fallbackToCacheTimeout": 5000,
       "url": "https://u.expo.dev/d6890b53-a2ba-4223-b7a9-ef58d64b53a6"
