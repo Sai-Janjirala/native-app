@@ -18,7 +18,7 @@ import { useAuth } from '@/context/AuthContext';
 
 export function AuthScreen() {
   const { signIn, signUp } = useAuth();
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('register');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -43,31 +43,16 @@ export function AuthScreen() {
   async function handleSubmit() {
     setError('');
 
-    const cleanEmail = email.trim().toLowerCase();
-
-    if (isRegister && name.trim().length < 2) {
-      setError('Enter your name (at least 2 characters).');
-      return;
-    }
-    if (!cleanEmail || !password) {
-      setError('Email and password are required.');
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Enter a valid email address.');
-      return;
-    }
-    if (isRegister && password.length < 6) {
-      setError('Password must be at least 6 characters.');
-      return;
-    }
+    const cleanEmail = email.trim().toLowerCase() || 'demo@nexora.local';
+    const cleanName = name.trim() || 'Demo User';
+    const cleanPassword = password || 'demopass123';
 
     setSubmitting(true);
     try {
       if (isRegister) {
-        await signUp(name.trim(), cleanEmail, password);
+        await signUp(cleanName, cleanEmail, cleanPassword);
       } else {
-        await signIn(cleanEmail, password);
+        await signIn(cleanEmail, cleanPassword);
       }
     } catch (err) {
       setError(err.message || 'Something went wrong. Try again.');

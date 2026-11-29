@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { DefaultTheme, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
@@ -29,29 +29,28 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNavigator() {
-  const { user, isLoading } = useAuth();
-  const [splashHidden, setSplashHidden] = useState(false);
-
-  const handleHideSplash = useCallback(async () => {
-    try {
-      await SplashScreen.hideAsync();
-    } catch {
-      // Ignore splash hide errors; continue rendering the app.
-    } finally {
-      setSplashHidden(true);
-    }
-  }, []);
+  const { user } = useAuth();
+  const [splashDone, setSplashDone] = useState(false);
 
   useEffect(() => {
-    if (!isLoading && !splashHidden) {
-      handleHideSplash();
-    }
-  }, [isLoading, splashHidden, handleHideSplash]);
+    // Show splash screen for ~1.5s on every app launch
+    const timer = setTimeout(async () => {
+      try {
+        await SplashScreen.hideAsync();
+      } catch {
+        // Ignore splash hide errors
+      } finally {
+        setSplashDone(true);
+      }
+    }, 1500);
 
-  if (!splashHidden) {
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!splashDone) {
     return (
       <View style={styles.loader}>
         <ActivityIndicator size="large" color={Colors.light.primary} />
@@ -59,6 +58,7 @@ function RootNavigator() {
     );
   }
 
+  // Always opens to Sign Up screen first (user is initialized to null on every launch)
   return user ? <AppTabs /> : <AuthScreen />;
 }
 
