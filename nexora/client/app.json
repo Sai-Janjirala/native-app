@@ -34,7 +34,6 @@
       "expo-image"
     ],
     "extra": {
-      "apiUrl": "https://native-app-x5bs.onrender.com/api",
       "eas": {
         "projectId": "d6890b53-a2ba-4223-b7a9-ef58d64b53a6"
       }
