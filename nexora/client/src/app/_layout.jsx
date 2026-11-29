@@ -1,11 +1,11 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { DefaultTheme, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import AppTabs from '@/components/app-tabs';
+import { AuthScreen } from '@/components/auth-screen';
 import { Colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 
@@ -32,7 +32,7 @@ class ErrorBoundary extends React.Component {
 SplashScreen.preventAutoHideAsync();
 
 function RootNavigator() {
-  const { isLoading } = useAuth();
+  const { user, isLoading } = useAuth();
   const [splashHidden, setSplashHidden] = useState(false);
 
   const handleHideSplash = useCallback(async () => {
@@ -59,21 +59,19 @@ function RootNavigator() {
     );
   }
 
-  return <AppTabs />;
+  return user ? <AppTabs /> : <AuthScreen />;
 }
 
 export default function RootLayout() {
   return (
-    <DefaultTheme>
-      <ThemeProvider>
-        <StatusBar style="auto" />
-        <AuthProvider>
-          <ErrorBoundary>
-            <RootNavigator />
-          </ErrorBoundary>
-        </AuthProvider>
-      </ThemeProvider>
-    </DefaultTheme>
+    <ThemeProvider value={DefaultTheme}>
+      <StatusBar style="auto" />
+      <AuthProvider>
+        <ErrorBoundary>
+          <RootNavigator />
+        </ErrorBoundary>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }
 

@@ -21,8 +21,8 @@ export function AuthProvider({ children }) {
   const [isLoading, setIsLoading] = useState(true);
 
   async function clearSession() {
-    setUser(DEMO_USER);
-    setToken(DEMO_TOKEN);
+    setUser(null);
+    setToken(null);
     await Promise.all([
       AsyncStorage.removeItem(TOKEN_KEY),
       AsyncStorage.removeItem(USER_KEY),
