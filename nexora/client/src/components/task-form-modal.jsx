@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -28,7 +28,7 @@ function labelFor(value) {
   return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-export function TaskFormModal({ visible, task, initialDate = '', onSave, onClose }) {
+function TaskFormContent({ task, initialDate = '', onSave, onClose }) {
   const isEdit = !!task;
   const [title, setTitle] = useState(task?.title || '');
   const [description, setDescription] = useState(task?.description || '');
@@ -62,185 +62,216 @@ export function TaskFormModal({ visible, task, initialDate = '', onSave, onClose
       });
       onClose();
     } catch (err) {
-      setError(err.message || 'Could not save task.');
+      setError(err?.message || 'Could not save task.');
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <SafeAreaView style={styles.modalContainer} edges={['top', 'bottom']}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>{isEdit ? 'Edit task' : 'New task'}</Text>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Text style={styles.closeText}>Cancel</Text>
-            </Pressable>
+    <SafeAreaView style={styles.modalContainer} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.modalHeader}>
+          <Text style={styles.modalTitle}>{isEdit ? 'Edit task' : 'New task'}</Text>
+          <Pressable onPress={onClose} hitSlop={8}>
+            <Text style={styles.closeText}>Cancel</Text>
+          </Pressable>
+        </View>
+
+        <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          {error ? (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
+
+          <Text style={styles.label}>Title</Text>
+          <TextInput
+            style={styles.input}
+            value={title}
+            onChangeText={setTitle}
+            placeholder="Task title"
+            placeholderTextColor={Colors.light.textSecondary}
+            maxLength={200}
+          />
+
+          <Text style={styles.label}>Description</Text>
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            value={description}
+            onChangeText={setDescription}
+            placeholder="Notes or details (optional)"
+            placeholderTextColor={Colors.light.textSecondary}
+            multiline
+            numberOfLines={3}
+            maxLength={1000}
+          />
+
+          <Text style={styles.label}>Priority</Text>
+          <View style={styles.segment}>
+            {PRIORITIES.map((p) => {
+              const active = priority === p;
+              return (
+                <Pressable
+                  key={p}
+                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                  onPress={() => setPriority(p)}>
+                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                    {labelFor(p)}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
 
-          <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-            {error ? (
-              <View style={styles.errorBox}>
-                <Text style={styles.errorText}>{error}</Text>
-              </View>
+          <Text style={styles.label}>Category</Text>
+          <View style={styles.segment}>
+            {CATEGORIES.map((c) => {
+              const active = category === c;
+              return (
+                <Pressable
+                  key={c}
+                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                  onPress={() => setCategory(c)}>
+                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                    {labelFor(c)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Text style={styles.label}>Due date (YYYY-MM-DD)</Text>
+          <TextInput
+            style={styles.input}
+            value={dueDate}
+            onChangeText={setDueDate}
+            placeholder="e.g. 2026-11-30"
+            placeholderTextColor={Colors.light.textSecondary}
+            maxLength={10}
+            autoCapitalize="none"
+          />
+
+          <View style={styles.shortcuts}>
+            {DATE_SHORTCUTS.map((s) => (
+              <Pressable
+                key={s.label}
+                style={styles.shortcutChip}
+                onPress={() => setDueDate(s.value())}>
+                <Text style={styles.shortcutText}>{s.label}</Text>
+              </Pressable>
+            ))}
+            {dueDate ? (
+              <Pressable style={styles.shortcutChip} onPress={() => setDueDate('')}>
+                <Text style={styles.shortcutText}>Clear</Text>
+              </Pressable>
             ) : null}
+          </View>
 
-            <Text style={styles.label}>Title</Text>
-            <TextInput
-              style={styles.input}
-              value={title}
-              onChangeText={setTitle}
-              placeholder="Task title"
-              placeholderTextColor={Colors.light.textSecondary}
-              maxLength={200}
-            />
+          <Pressable
+            style={[styles.saveBtn, submitting && styles.saveBtnDisabled]}
+            onPress={handleSave}
+            disabled={submitting}>
+            {submitting ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.saveBtnText}>{isEdit ? 'Save changes' : 'Create task'}</Text>
+            )}
+          </Pressable>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
 
-            <Text style={styles.label}>Notes</Text>
-            <TextInput
-              style={[styles.input, styles.textArea]}
-              value={description}
-              onChangeText={setDescription}
-              placeholder="Optional"
-              placeholderTextColor={Colors.light.textSecondary}
-              multiline
-              maxLength={1000}
-            />
-
-            <Text style={styles.label}>Priority</Text>
-            <View style={styles.pills}>
-              {PRIORITIES.map((item) => (
-                <Pressable
-                  key={item}
-                  style={[styles.pill, priority === item && styles.pillActive]}
-                  onPress={() => setPriority(item)}>
-                  <Text style={[styles.pillText, priority === item && styles.pillTextActive]}>
-                    {labelFor(item)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Text style={styles.label}>Category</Text>
-            <View style={styles.pills}>
-              {CATEGORIES.map((item) => (
-                <Pressable
-                  key={item}
-                  style={[styles.pill, category === item && styles.pillActive]}
-                  onPress={() => setCategory(item)}>
-                  <Text style={[styles.pillText, category === item && styles.pillTextActive]}>
-                    {labelFor(item)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <Text style={styles.label}>Due date</Text>
-            <View style={styles.pills}>
-              {DATE_SHORTCUTS.map((shortcut) => {
-                const value = shortcut.value();
-                const selected = dueDate === value;
-                return (
-                  <Pressable
-                    key={shortcut.label}
-                    style={[styles.pill, selected && styles.pillActive]}
-                    onPress={() => setDueDate(selected ? '' : value)}>
-                    <Text style={[styles.pillText, selected && styles.pillTextActive]}>{shortcut.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-            <TextInput
-              style={styles.input}
-              value={dueDate}
-              onChangeText={setDueDate}
-              placeholder="YYYY-MM-DD"
-              placeholderTextColor={Colors.light.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-              maxLength={10}
-            />
-
-            <Pressable
-              style={[styles.saveButton, submitting && styles.disabled]}
-              onPress={handleSave}
-              disabled={submitting}>
-              {submitting ? (
-                <ActivityIndicator color={Colors.light.primaryText} />
-              ) : (
-                <Text style={styles.saveButtonText}>{isEdit ? 'Save changes' : 'Create task'}</Text>
-              )}
-            </Pressable>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+export function TaskFormModal({ visible, task, initialDate = '', onSave, onClose }) {
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onClose}>
+      {visible ? (
+        <TaskFormContent
+          key={`${task?._id || 'new'}_${initialDate || ''}`}
+          task={task}
+          initialDate={initialDate}
+          onSave={onSave}
+          onClose={onClose}
+        />
+      ) : null}
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   modalContainer: { flex: 1, backgroundColor: Colors.light.background },
+  flex: { flex: 1 },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: Spacing.three,
-    paddingVertical: 14,
+    paddingVertical: Spacing.two,
     borderBottomWidth: 1,
     borderBottomColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
   },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: Colors.light.text },
-  closeText: { fontSize: 15, color: Colors.light.primary, fontWeight: '600' },
-  form: { padding: Spacing.three, paddingBottom: Spacing.five },
-  errorBox: {
-    backgroundColor: '#FEE2E2',
-    borderRadius: 8,
-    padding: Spacing.two,
-    marginBottom: Spacing.two,
-  },
-  errorText: { color: Colors.light.danger, fontSize: 13, fontWeight: '600' },
+  modalTitle: { fontSize: 18, fontWeight: '700', color: Colors.light.text },
+  closeText: { fontSize: 16, color: Colors.light.primary, fontWeight: '600' },
+  form: { padding: Spacing.three, gap: Spacing.two },
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: Colors.light.text,
-    marginBottom: 6,
-    marginTop: Spacing.two,
+    color: Colors.light.textSecondary,
+    marginTop: Spacing.one,
   },
   input: {
-    backgroundColor: Colors.light.surfaceMuted,
+    backgroundColor: Colors.light.surface,
     borderWidth: 1,
     borderColor: Colors.light.border,
     borderRadius: Radii.md,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    paddingHorizontal: Spacing.two,
+    paddingVertical: 12,
     fontSize: 15,
     color: Colors.light.text,
   },
-  textArea: { minHeight: 84, textAlignVertical: 'top' },
-  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  pill: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radii.pill,
-    borderWidth: 1,
-    borderColor: Colors.light.border,
-    backgroundColor: Colors.light.surface,
+  textArea: { minHeight: 72, textAlignVertical: 'top' },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: Colors.light.backgroundElement,
+    borderRadius: Radii.md,
+    padding: 3,
+    gap: 4,
   },
-  pillActive: { backgroundColor: Colors.light.primary, borderColor: Colors.light.primary },
-  pillText: { fontSize: 13, fontWeight: '600', color: Colors.light.textSecondary },
-  pillTextActive: { color: Colors.light.primaryText },
-  saveButton: {
+  segmentBtn: { flex: 1, paddingVertical: 8, alignItems: 'center', borderRadius: Radii.sm },
+  segmentBtnActive: { backgroundColor: Colors.light.surface, ...Shadows.card },
+  segmentText: { fontSize: 13, fontWeight: '600', color: Colors.light.textSecondary },
+  segmentTextActive: { color: Colors.light.text },
+  shortcuts: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 4 },
+  shortcutChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
+    backgroundColor: Colors.light.backgroundElement,
+  },
+  shortcutText: { fontSize: 12, color: Colors.light.textSecondary, fontWeight: '600' },
+  saveBtn: {
     backgroundColor: Colors.light.primary,
-    borderRadius: Radii.pill,
+    borderRadius: Radii.md,
     paddingVertical: 14,
     alignItems: 'center',
-    marginTop: Spacing.four,
-    ...Shadows.accent,
+    marginTop: Spacing.two,
   },
-  disabled: { opacity: 0.7 },
-  saveButtonText: { color: Colors.light.primaryText, fontSize: 15, fontWeight: '700' },
+  saveBtnDisabled: { opacity: 0.6 },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15, fontWeight: '700' },
+  errorBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: Radii.md,
+    padding: Spacing.two,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  errorText: { color: Colors.light.danger, fontSize: 13 },
 });

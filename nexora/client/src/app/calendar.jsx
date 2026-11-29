@@ -1,5 +1,5 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -16,130 +16,184 @@ import { GlassCard } from '@/components/glass-card';
 import { Icon } from '@/components/icon';
 import { ScreenHeader } from '@/components/screen-header';
 import { CategoryBadge, PriorityBadge } from '@/components/task-badges';
-import { Colors, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/AuthContext';
-import { syncTaskReminder } from '@/services/notifications';
-import { taskApi } from '@/services/taskApi';
-import { formatWeekRange, getWeekDays, isOverdue, isSameDay } from '@/utils/dates';
+import { TaskFormModal } from '@/components/task-form-modal';
+import { Colors, Radii, Shadows, Spacing } from '@/constants/theme';
+import { useTasks } from '@/hooks/use-tasks';
+import {
+  formatDueLabel,
+  formatLongDate,
+  formatWeekRange,
+  getWeekDays,
+  isOverdue,
+  isSameDay,
+  startOfDay,
+  toDateInput,
+} from '@/utils/dates';
 
-function toInputDate(date) {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function TaskRow({ task, onToggle }) {
-  const overdue = isOverdue(task);
+const PRIORITY_ACCENT = {
+  high: '#F43F5E',
+  medium: '#F59E0B',
+  low: '#22C55E',
+};
 
-  return (
-    <Pressable onPress={() => onToggle(task)}>
-      <GlassCard style={[styles.taskRow, task.isCompleted && styles.taskRowDone]}>
-        <View style={[styles.checkbox, task.isCompleted && styles.checkboxDone]}>
-          {task.isCompleted ? <Icon ios="checkmark" android="check" size={12} color="#FFFFFF" /> : null}
-        </View>
-        <View style={styles.taskRowBody}>
-          <Text style={[styles.taskRowTitle, task.isCompleted && styles.taskRowTitleDone]} numberOfLines={1}>
-            {task.title}
-          </Text>
-          <View style={styles.badgeRow}>
-            <PriorityBadge priority={task.priority} />
-            <CategoryBadge category={task.category} />
-            {overdue ? <Text style={styles.overdueTag}>Overdue</Text> : null}
-          </View>
-        </View>
-      </GlassCard>
-    </Pressable>
-  );
+function getMonthDays(year, month) {
+  const firstDay = new Date(year, month, 1);
+  const lastDay = new Date(year, month + 1, 0);
+
+  let firstDayIndex = firstDay.getDay() - 1;
+  if (firstDayIndex === -1) firstDayIndex = 6;
+
+  const days = [];
+
+  const prevMonthLastDay = new Date(year, month, 0).getDate();
+  for (let i = firstDayIndex - 1; i >= 0; i--) {
+    days.push({
+      date: new Date(year, month - 1, prevMonthLastDay - i),
+      isCurrentMonth: false,
+    });
+  }
+
+  for (let d = 1; d <= lastDay.getDate(); d++) {
+    days.push({
+      date: new Date(year, month, d),
+      isCurrentMonth: true,
+    });
+  }
+
+  const remaining = (7 - (days.length % 7)) % 7;
+  for (let i = 1; i <= remaining; i++) {
+    days.push({
+      date: new Date(year, month + 1, i),
+      isCurrentMonth: false,
+    });
+  }
+
+  return days;
 }
 
 export default function CalendarScreen() {
-  const router = useRouter();
-  const { token } = useAuth();
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
-  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const params = useLocalSearchParams();
+  const { tasks, loading, refreshing, refreshTasks, createTask, updateTask, toggleTask, deleteTask } =
+    useTasks();
+
+  const [selectedDate, setSelectedDate] = useState(() => {
+    if (params?.date && typeof params.date === 'string') {
+      const parsed = new Date(params.date);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return startOfDay(new Date());
+  });
+
+  const [viewMode, setViewMode] = useState('week');
   const [weekOffset, setWeekOffset] = useState(0);
-  const hasLoaded = useRef(false);
-  const requestId = useRef(0);
+  const [viewMonth, setViewMonth] = useState(() => new Date().getMonth());
+  const [viewYear, setViewYear] = useState(() => new Date().getFullYear());
 
-  const load = useCallback(async (mode = 'initial') => {
-    if (!token) return;
-    const id = ++requestId.current;
-    if (mode === 'refresh') setRefreshing(true);
-    else if (!hasLoaded.current) setLoading(true);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
 
-    try {
-      const data = await taskApi.getAll(token);
-      if (requestId.current !== id) return;
-      setTasks(data.tasks || []);
-      setError('');
-      hasLoaded.current = true;
-    } catch (err) {
-      if (requestId.current !== id) return;
-      setError(err.message || 'Could not load tasks.');
-    } finally {
-      if (requestId.current === id) {
-        setLoading(false);
-        setRefreshing(false);
+  const today = useMemo(() => startOfDay(new Date()), []);
+  const selectedDateStr = useMemo(() => toDateInput(selectedDate), [selectedDate]);
+
+  const taskCountByDate = useMemo(() => {
+    const counts = {};
+    tasks.forEach((t) => {
+      if (t.dueDate) {
+        const dStr = toDateInput(t.dueDate);
+        if (dStr) {
+          counts[dStr] = (counts[dStr] || 0) + 1;
+        }
       }
-    }
-  }, [token]);
+    });
+    return counts;
+  }, [tasks]);
 
-  useFocusEffect(
-    useCallback(() => {
-      load(hasLoaded.current ? 'silent' : 'initial');
-    }, [load])
-  );
+  const selectedDayTasks = useMemo(() => {
+    return tasks.filter((t) => {
+      if (!t.dueDate) return false;
+      return toDateInput(t.dueDate) === selectedDateStr;
+    });
+  }, [tasks, selectedDateStr]);
 
-  const weekDays = getWeekDays(weekOffset);
-  const today = new Date();
+  const weekDays = useMemo(() => getWeekDays(weekOffset, today), [weekOffset, today]);
+  const monthDays = useMemo(() => getMonthDays(viewYear, viewMonth), [viewYear, viewMonth]);
 
-  function changeWeek(delta) {
-    const next = weekOffset + delta;
-    const days = getWeekDays(next);
-    setWeekOffset(next);
-    if (!days.some((day) => isSameDay(day, selectedDate))) {
-      setSelectedDate(days.find((day) => isSameDay(day, today)) || days[0]);
-    }
-  }
+  const monthLabel = useMemo(() => {
+    return new Date(viewYear, viewMonth, 1).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+  }, [viewYear, viewMonth]);
 
-  function goToday() {
+  function jumpToToday() {
+    const now = startOfDay(new Date());
+    setSelectedDate(now);
     setWeekOffset(0);
-    setSelectedDate(new Date());
+    setViewMonth(now.getMonth());
+    setViewYear(now.getFullYear());
   }
 
-  async function toggleTask(task) {
-    try {
-      const data = await taskApi.toggle(token, task._id);
-      setTasks((prev) => prev.map((item) => (item._id === task._id ? data.task : item)));
-      await syncTaskReminder(data.task);
-    } catch (err) {
-      Alert.alert('Could not update task', err.message || 'Try again.');
+  function prevMonth() {
+    if (viewMonth === 0) {
+      setViewMonth(11);
+      setViewYear((y) => y - 1);
+    } else {
+      setViewMonth((m) => m - 1);
     }
   }
 
-  const tasksForDay = tasks.filter(
-    (task) => task.dueDate && isSameDay(new Date(task.dueDate), selectedDate)
-  );
-  const dayDone = tasksForDay.filter((task) => task.isCompleted).length;
-  const dayRate = tasksForDay.length > 0 ? Math.round((dayDone / tasksForDay.length) * 100) : 0;
+  function nextMonth() {
+    if (viewMonth === 11) {
+      setViewMonth(0);
+      setViewYear((y) => y + 1);
+    } else {
+      setViewMonth((m) => m + 1);
+    }
+  }
 
-  const overdueTasks = tasks.filter(
-    (task) => isOverdue(task) && !(task.dueDate && isSameDay(new Date(task.dueDate), selectedDate))
-  );
-  const noDateTasks = tasks.filter((task) => !task.dueDate);
-  const showingToday = isSameDay(selectedDate, today);
+  function prevWeek() {
+    setWeekOffset((w) => w - 1);
+  }
 
-  const dayHeading = showingToday
-    ? 'Today'
-    : selectedDate.toLocaleDateString(undefined, {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
+  function nextWeek() {
+    setWeekOffset((w) => w + 1);
+  }
+
+  function handleSelectDate(date) {
+    setSelectedDate(startOfDay(date));
+    setViewMonth(date.getMonth());
+    setViewYear(date.getFullYear());
+  }
+
+  function openNewTask() {
+    setEditingTask(null);
+    setIsModalOpen(true);
+  }
+
+  function openEditTask(task) {
+    setEditingTask(task);
+    setIsModalOpen(true);
+  }
+
+  async function handleSaveTask(payload) {
+    if (editingTask) {
+      await updateTask(editingTask._id, payload);
+    } else {
+      await createTask({
+        ...payload,
+        dueDate: payload.dueDate || `${selectedDateStr}T12:00:00.000Z`,
       });
+    }
+  }
+
+  function confirmDelete(task) {
+    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteTask(task._id) },
+    ]);
+  }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -149,273 +203,665 @@ export default function CalendarScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => load('refresh')}
+            onRefresh={refreshTasks}
             tintColor={Colors.light.primary}
           />
         }>
-        <View style={styles.headerRow}>
-          <ScreenHeader title="Calendar" subtitle="Plan your week at a glance" />
-          {!showingToday ? (
-            <Pressable style={styles.todayPill} onPress={goToday}>
-              <Text style={styles.todayPillText}>Today</Text>
-            </Pressable>
-          ) : null}
-        </View>
+        {/* Screen Header */}
+        <ScreenHeader
+          title="Calendar"
+          subtitle={formatLongDate(selectedDate)}
+        />
 
-        <GlassCard style={styles.weekCard}>
-          <View style={styles.weekNav}>
-            <Pressable style={styles.navArrow} onPress={() => changeWeek(-1)} hitSlop={8} accessibilityLabel="Previous week">
-              <Icon ios="chevron.left" android="chevron_left" size={18} color={Colors.light.text} />
+        {/* View Switcher & Jump to Today Bar */}
+        <View style={styles.controlBar}>
+          <View style={styles.viewToggleGroup}>
+            <Pressable
+              style={[styles.toggleBtn, viewMode === 'week' && styles.toggleBtnActive]}
+              onPress={() => setViewMode('week')}>
+              <Text
+                style={[styles.toggleBtnText, viewMode === 'week' && styles.toggleBtnTextActive]}>
+                Week
+              </Text>
             </Pressable>
-            <Text style={styles.weekLabel}>{formatWeekRange(weekDays)}</Text>
-            <Pressable style={styles.navArrow} onPress={() => changeWeek(1)} hitSlop={8} accessibilityLabel="Next week">
-              <Icon ios="chevron.right" android="chevron_right" size={18} color={Colors.light.text} />
+            <Pressable
+              style={[styles.toggleBtn, viewMode === 'month' && styles.toggleBtnActive]}
+              onPress={() => setViewMode('month')}>
+              <Text
+                style={[styles.toggleBtnText, viewMode === 'month' && styles.toggleBtnTextActive]}>
+                Month
+              </Text>
             </Pressable>
           </View>
 
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.weekStrip}>
-            {weekDays.map((day) => {
-              const selected = isSameDay(day, selectedDate);
-              const isToday = isSameDay(day, today);
-              const count = tasks.filter((task) => task.dueDate && isSameDay(new Date(task.dueDate), day)).length;
+          <Pressable style={styles.todayBtn} onPress={jumpToToday}>
+            <Icon ios="arrow.counterclockwise" android="replay" size={14} color={Colors.light.primary} />
+            <Text style={styles.todayBtnText}>Today</Text>
+          </Pressable>
+        </View>
 
-              return (
-                <Pressable
-                  key={day.toISOString()}
-                  style={[
-                    styles.dayChip,
-                    isToday && !selected && styles.dayChipToday,
-                    selected && styles.dayChipSelected,
-                  ]}
-                  onPress={() => setSelectedDate(day)}>
-                  <Text style={[styles.dayName, selected && styles.dayTextSelected]}>
-                    {day.toLocaleDateString(undefined, { weekday: 'short' })}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.dayNum,
-                      selected && styles.dayTextSelected,
-                      isToday && !selected && styles.todayNum,
-                    ]}>
-                    {day.getDate()}
-                  </Text>
-                  <View
-                    style={[
-                      styles.countPill,
-                      count === 0 && styles.countPillEmpty,
-                      selected && count > 0 && styles.countPillSelected,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.countText,
-                        count === 0 && styles.countTextEmpty,
-                        selected && styles.countTextSelected,
-                      ]}>
-                      {count > 0 ? count : '·'}
-                    </Text>
-                  </View>
+        {/* Calendar Card */}
+        <GlassCard style={styles.calendarCard}>
+          {viewMode === 'week' ? (
+            <View>
+              <View style={styles.navRow}>
+                <Pressable onPress={prevWeek} hitSlop={8} style={styles.navArrow}>
+                  <Icon ios="chevron.left" android="chevron_left" size={20} color={Colors.light.text} />
                 </Pressable>
-              );
-            })}
-          </ScrollView>
+                <Text style={styles.navRangeText}>{formatWeekRange(weekDays)}</Text>
+                <Pressable onPress={nextWeek} hitSlop={8} style={styles.navArrow}>
+                  <Icon ios="chevron.right" android="chevron_right" size={20} color={Colors.light.text} />
+                </Pressable>
+              </View>
+
+              <View style={styles.weekRow}>
+                {weekDays.map((day) => {
+                  const isSelected = isSameDay(day, selectedDate);
+                  const isDayToday = isSameDay(day, today);
+                  const dStr = toDateInput(day);
+                  const taskCount = taskCountByDate[dStr] || 0;
+
+                  return (
+                    <Pressable
+                      key={day.toISOString()}
+                      style={[
+                        styles.dayCol,
+                        isSelected && styles.dayColSelected,
+                        isDayToday && !isSelected && styles.dayColToday,
+                      ]}
+                      onPress={() => handleSelectDate(day)}>
+                      <Text
+                        style={[
+                          styles.weekdayLabel,
+                          isSelected && styles.weekdayLabelSelected,
+                          isDayToday && styles.weekdayLabelToday,
+                        ]}>
+                        {day.toLocaleDateString('en-US', { weekday: 'narrow' })}
+                      </Text>
+                      <View
+                        style={[
+                          styles.dayNumWrap,
+                          isSelected && styles.dayNumWrapSelected,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.dayNum,
+                            isSelected && styles.dayNumSelected,
+                            isDayToday && !isSelected && styles.dayNumToday,
+                          ]}>
+                          {day.getDate()}
+                        </Text>
+                      </View>
+                      {taskCount > 0 ? (
+                        <View style={styles.dotContainer}>
+                          <View
+                            style={[
+                              styles.taskDot,
+                              isSelected ? styles.taskDotSelected : styles.taskDotDefault,
+                            ]}
+                          />
+                        </View>
+                      ) : (
+                        <View style={styles.dotPlaceholder} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          ) : (
+            <View>
+              <View style={styles.navRow}>
+                <Pressable onPress={prevMonth} hitSlop={8} style={styles.navArrow}>
+                  <Icon ios="chevron.left" android="chevron_left" size={20} color={Colors.light.text} />
+                </Pressable>
+                <Text style={styles.navRangeText}>{monthLabel}</Text>
+                <Pressable onPress={nextMonth} hitSlop={8} style={styles.navArrow}>
+                  <Icon ios="chevron.right" android="chevron_right" size={20} color={Colors.light.text} />
+                </Pressable>
+              </View>
+
+              <View style={styles.weekdaysHeader}>
+                {WEEKDAYS.map((wd) => (
+                  <Text key={wd} style={styles.monthWeekdayText}>
+                    {wd}
+                  </Text>
+                ))}
+              </View>
+
+              <View style={styles.monthGrid}>
+                {monthDays.map(({ date, isCurrentMonth }, idx) => {
+                  const isSelected = isSameDay(date, selectedDate);
+                  const isDayToday = isSameDay(date, today);
+                  const dStr = toDateInput(date);
+                  const taskCount = taskCountByDate[dStr] || 0;
+
+                  return (
+                    <Pressable
+                      key={idx}
+                      style={[
+                        styles.monthCell,
+                        isSelected && styles.monthCellSelected,
+                        isDayToday && !isSelected && styles.monthCellToday,
+                      ]}
+                      onPress={() => handleSelectDate(date)}>
+                      <Text
+                        style={[
+                          styles.monthCellDayText,
+                          !isCurrentMonth && styles.monthCellOutsideText,
+                          isSelected && styles.monthCellDayTextSelected,
+                          isDayToday && !isSelected && styles.monthCellDayTodayText,
+                        ]}>
+                        {date.getDate()}
+                      </Text>
+                      {taskCount > 0 ? (
+                        <View
+                          style={[
+                            styles.monthDot,
+                            isSelected ? styles.taskDotSelected : styles.taskDotDefault,
+                          ]}
+                        />
+                      ) : (
+                        <View style={styles.dotPlaceholder} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          )}
         </GlassCard>
 
-        {loading && tasks.length === 0 ? (
-          <ActivityIndicator color={Colors.light.primary} style={styles.loader} />
-        ) : error && tasks.length === 0 ? (
-          <GlassCard style={styles.errorBox}>
-            <Text style={styles.errorText}>{error}</Text>
-            <Pressable onPress={() => load('initial')} style={styles.retryBtn}>
-              <Text style={styles.retryText}>Try again</Text>
+        {/* Selected Date Header & Add Task Action */}
+        <View style={styles.tasksHeaderRow}>
+          <View>
+            <Text style={styles.tasksHeaderTitle}>
+              {isSameDay(selectedDate, today) ? "Today's Schedule" : 'Scheduled Tasks'}
+            </Text>
+            <Text style={styles.tasksHeaderSubtitle}>
+              {selectedDayTasks.length} {selectedDayTasks.length === 1 ? 'task' : 'tasks'} for this day
+            </Text>
+          </View>
+
+          <Pressable style={styles.addTaskBtn} onPress={openNewTask}>
+            <Icon ios="plus" android="add" size={16} color="#FFFFFF" />
+            <Text style={styles.addTaskBtnText}>Add Task</Text>
+          </Pressable>
+        </View>
+
+        {/* Task List for Selected Date */}
+        {loading && selectedDayTasks.length === 0 ? (
+          <ActivityIndicator color={Colors.light.primary} style={{ marginTop: 24 }} />
+        ) : selectedDayTasks.length === 0 ? (
+          <GlassCard style={styles.emptyCard}>
+            <View style={styles.emptyIconWrap}>
+              <Icon ios="calendar.badge.clock" android="event_available" size={32} color={Colors.light.primary} />
+            </View>
+            <Text style={styles.emptyTitle}>No tasks for this date</Text>
+            <Text style={styles.emptyDesc}>
+              Tap the button below to schedule an event or task for {selectedDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}.
+            </Text>
+            <Pressable style={styles.emptyAddBtn} onPress={openNewTask}>
+              <Icon ios="plus.circle.fill" android="add_circle" size={18} color="#FFFFFF" />
+              <Text style={styles.emptyAddBtnText}>Schedule for this Day</Text>
             </Pressable>
           </GlassCard>
         ) : (
-          <>
-            {error ? <Text style={styles.errorText}>{error}</Text> : null}
+          <View style={styles.taskList}>
+            {selectedDayTasks.map((task) => {
+              const overdue = isOverdue(task);
+              const accent = PRIORITY_ACCENT[task.priority] || Colors.light.primary;
 
-            <GlassCard variant="accent" style={styles.daySummary}>
-              <View style={styles.daySummaryTop}>
-                <View>
-                  <Text style={styles.daySummaryTitle}>{dayHeading}</Text>
-                  <Text style={styles.daySummaryMeta}>
-                    {tasksForDay.length === 0
-                      ? 'No tasks scheduled yet'
-                      : `${dayDone} of ${tasksForDay.length} done (${dayRate}%)`}
-                  </Text>
+              return (
+                <View
+                  key={task._id}
+                  style={[styles.taskCard, task.isCompleted && styles.taskCardDone]}>
+                  <View style={[styles.cardAccent, { backgroundColor: accent }]} />
+
+                  {/* Completion checkbox */}
+                  <Pressable
+                    style={styles.checkArea}
+                    onPress={() => toggleTask(task._id)}
+                    hitSlop={6}>
+                    <View style={[styles.checkbox, task.isCompleted && styles.checkboxDone]}>
+                      {task.isCompleted ? (
+                        <Icon ios="checkmark" android="check" size={14} color="#FFFFFF" />
+                      ) : null}
+                    </View>
+                  </Pressable>
+
+                  {/* Task details */}
+                  <Pressable
+                    style={styles.taskBody}
+                    onPress={() => openEditTask(task)}>
+                    <Text
+                      style={[styles.taskTitle, task.isCompleted && styles.taskTitleDone]}
+                      numberOfLines={2}>
+                      {task.title}
+                    </Text>
+                    {task.description ? (
+                      <Text style={styles.taskDesc} numberOfLines={2}>
+                        {task.description}
+                      </Text>
+                    ) : null}
+                    <View style={styles.badgeRow}>
+                      <PriorityBadge priority={task.priority} />
+                      <CategoryBadge category={task.category} />
+                      {task.dueDate ? (
+                        <Text style={[styles.dueDate, overdue && styles.dueDateOverdue]}>
+                          {formatDueLabel(task.dueDate)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+
+                  {/* Actions */}
+                  <View style={styles.actions}>
+                    <Pressable
+                      style={styles.actionBtn}
+                      onPress={() => openEditTask(task)}
+                      hitSlop={6}>
+                      <Icon ios="pencil" android="edit" size={16} color={Colors.light.textSecondary} />
+                    </Pressable>
+                    <Pressable
+                      style={styles.actionBtn}
+                      onPress={() => confirmDelete(task)}
+                      hitSlop={6}>
+                      <Icon ios="trash" android="delete" size={16} color={Colors.light.danger} />
+                    </Pressable>
+                  </View>
                 </View>
-                <Pressable
-                  style={styles.addDayBtn}
-                  onPress={() =>
-                    router.push({
-                      pathname: '/tasks',
-                      params: { create: '1', date: toInputDate(selectedDate) },
-                    })
-                  }>
-                  <Icon ios="plus" android="add" size={16} color="#FFFFFF" />
-                  <Text style={styles.addDayText}>Add</Text>
-                </Pressable>
-              </View>
-              {tasksForDay.length > 0 ? (
-                <View style={styles.dayProgressTrack}>
-                  <View style={[styles.dayProgressFill, { width: `${dayRate}%` }]} />
-                </View>
-              ) : null}
-            </GlassCard>
-
-            <View style={styles.section}>
-              {tasksForDay.length === 0 ? (
-                <GlassCard>
-                  <Text style={styles.emptyText}>
-                    Tap + Add above to schedule a task for {dayHeading}.
-                  </Text>
-                </GlassCard>
-              ) : (
-                tasksForDay.map((task) => <TaskRow key={task._id} task={task} onToggle={toggleTask} />)
-              )}
-            </View>
-
-            {overdueTasks.length > 0 ? (
-              <View style={styles.section}>
-                <Text style={[styles.sectionTitle, styles.dangerTitle]}>
-                  Overdue ({overdueTasks.length})
-                </Text>
-                {overdueTasks.map((task) => (
-                  <TaskRow key={task._id} task={task} onToggle={toggleTask} />
-                ))}
-              </View>
-            ) : null}
-
-            {noDateTasks.length > 0 ? (
-              <View style={styles.section}>
-                <Text style={styles.mutedTitle}>No due date ({noDateTasks.length})</Text>
-                {noDateTasks.map((task) => (
-                  <TaskRow key={task._id} task={task} onToggle={toggleTask} />
-                ))}
-              </View>
-            ) : null}
-          </>
+              );
+            })}
+          </View>
         )}
       </ScrollView>
+
+      {/* Task Creation & Editing Modal */}
+      <TaskFormModal
+        visible={isModalOpen}
+        task={editingTask}
+        initialDate={selectedDateStr}
+        onSave={handleSaveTask}
+        onClose={() => {
+          setIsModalOpen(false);
+          setEditingTask(null);
+        }}
+      />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   safeArea: { flex: 1, backgroundColor: Colors.light.background },
-  content: { padding: Spacing.three, paddingBottom: 104, gap: Spacing.three },
-  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  todayPill: {
-    backgroundColor: Colors.light.black,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  todayPillText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  weekCard: { padding: Spacing.two + 4, gap: Spacing.two },
-  weekNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  navArrow: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    backgroundColor: Colors.light.background,
+  flex: { flex: 1 },
+  content: { padding: Spacing.three, paddingBottom: 110, gap: Spacing.three },
+
+  controlBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    justifyContent: 'center',
+    marginTop: -4,
   },
-  weekLabel: { fontSize: 14, fontWeight: '700', color: Colors.light.text },
-  weekStrip: { flexGrow: 0 },
-  dayChip: {
-    alignItems: 'center',
-    paddingVertical: 9,
-    paddingHorizontal: 6,
-    borderRadius: 12,
-    marginRight: 8,
-    backgroundColor: Colors.light.background,
+  viewToggleGroup: {
+    flexDirection: 'row',
+    backgroundColor: Colors.light.surface,
+    borderRadius: Radii.full,
+    padding: 3,
     borderWidth: 1,
     borderColor: Colors.light.border,
-    width: 50,
   },
-  dayChipToday: {
-    borderColor: Colors.light.black,
-    borderWidth: 1.5,
+  toggleBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: Radii.full,
   },
-  dayChipSelected: { backgroundColor: Colors.light.primary, borderColor: Colors.light.primary },
-  dayName: { fontSize: 11, fontWeight: '600', color: Colors.light.textSecondary, marginBottom: 2 },
-  dayNum: { fontSize: 16, fontWeight: '700', color: Colors.light.text },
-  dayTextSelected: { color: Colors.light.primaryText },
-  todayNum: { color: Colors.light.primary },
-  countPill: {
-    marginTop: 5,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 5,
-    backgroundColor: Colors.light.backgroundElement,
-    alignItems: 'center',
-    justifyContent: 'center',
+  toggleBtnActive: {
+    backgroundColor: Colors.light.primary,
   },
-  countPillEmpty: { backgroundColor: 'transparent' },
-  countPillSelected: { backgroundColor: 'rgba(255, 255, 255, 0.22)' },
-  countText: { fontSize: 10, fontWeight: '700', color: Colors.light.primary },
-  countTextEmpty: { color: Colors.light.textSecondary },
-  countTextSelected: { color: '#FFFFFF' },
-  daySummary: { gap: 10 },
-  daySummaryTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  daySummaryTitle: { fontSize: 17, fontWeight: '700', color: Colors.light.black },
-  daySummaryMeta: { fontSize: 13, color: Colors.light.textSecondary, marginTop: 2 },
-  addDayBtn: {
+  toggleBtnText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+  },
+  toggleBtnTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  todayBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    backgroundColor: Colors.light.primary,
+    gap: 5,
+    backgroundColor: Colors.light.surface,
     paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingVertical: 7,
+    borderRadius: Radii.full,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
   },
-  addDayText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
-  dayProgressTrack: {
-    height: 6,
-    backgroundColor: '#DBEAFE',
-    borderRadius: 3,
-    overflow: 'hidden',
+  todayBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: Colors.light.primary,
   },
-  dayProgressFill: { height: '100%', backgroundColor: Colors.light.primary, borderRadius: 3 },
-  section: { gap: 8 },
-  sectionTitle: { fontSize: 16, fontWeight: '700', color: Colors.light.text },
-  dangerTitle: { color: Colors.light.danger },
-  mutedTitle: { fontSize: 15, fontWeight: '700', color: Colors.light.textSecondary },
-  taskRow: {
+
+  calendarCard: {
+    padding: Spacing.three,
+    borderRadius: Radii.xl,
+  },
+  navRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    padding: 12,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: Spacing.two,
   },
-  taskRowDone: { opacity: 0.65 },
-  checkbox: {
-    width: 18,
-    height: 18,
-    borderRadius: 5,
-    borderWidth: 1.5,
-    borderColor: '#C5CAD3',
-    marginTop: 2,
+  navArrow: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.light.surface,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  checkboxDone: { backgroundColor: Colors.light.success, borderColor: Colors.light.success },
-  taskRowBody: { flex: 1, gap: 6 },
-  taskRowTitle: { fontSize: 15, fontWeight: '600', color: Colors.light.text },
-  taskRowTitleDone: { textDecorationLine: 'line-through', color: Colors.light.textSecondary },
-  badgeRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
-  overdueTag: { fontSize: 11, fontWeight: '700', color: Colors.light.danger },
-  emptyText: { color: Colors.light.textSecondary, fontSize: 14 },
-  loader: { marginTop: 24 },
-  errorBox: { alignItems: 'center', gap: 12 },
-  errorText: { color: Colors.light.danger, fontSize: 14, textAlign: 'center' },
-  retryBtn: {
-    backgroundColor: Colors.light.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
+  navRangeText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: Colors.light.text,
+    letterSpacing: -0.2,
   },
-  retryText: { color: Colors.light.primaryText, fontWeight: '700' },
+
+  weekRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  dayCol: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderRadius: Radii.md,
+    marginHorizontal: 2,
+  },
+  dayColSelected: {
+    backgroundColor: Colors.light.primary,
+    ...Shadows.card,
+  },
+  dayColToday: {
+    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+    borderWidth: 1,
+    borderColor: Colors.light.primary,
+  },
+  weekdayLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+    marginBottom: 4,
+  },
+  weekdayLabelSelected: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  weekdayLabelToday: {
+    color: Colors.light.primary,
+    fontWeight: '700',
+  },
+  dayNumWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayNumWrapSelected: {
+    backgroundColor: 'transparent',
+  },
+  dayNum: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  dayNumSelected: {
+    color: '#FFFFFF',
+  },
+  dayNumToday: {
+    color: Colors.light.primary,
+  },
+  dotContainer: {
+    height: 6,
+    marginTop: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  dotPlaceholder: {
+    height: 6,
+    marginTop: 4,
+  },
+  taskDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  taskDotDefault: {
+    backgroundColor: Colors.light.primary,
+  },
+  taskDotSelected: {
+    backgroundColor: '#FFFFFF',
+  },
+
+  weekdaysHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: 8,
+  },
+  monthWeekdayText: {
+    width: '14.28%',
+    textAlign: 'center',
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.light.textSecondary,
+  },
+  monthGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  monthCell: {
+    width: '14.28%',
+    aspectRatio: 1.1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radii.sm,
+    marginVertical: 2,
+  },
+  monthCellSelected: {
+    backgroundColor: Colors.light.primary,
+    borderRadius: Radii.md,
+  },
+  monthCellToday: {
+    backgroundColor: 'rgba(59, 130, 246, 0.12)',
+    borderRadius: Radii.md,
+  },
+  monthCellDayText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  monthCellOutsideText: {
+    color: Colors.light.textMuted || '#94A3B8',
+    opacity: 0.5,
+  },
+  monthCellDayTextSelected: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+  },
+  monthCellDayTodayText: {
+    color: Colors.light.primary,
+    fontWeight: '700',
+  },
+  monthDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    marginTop: 3,
+  },
+
+  tasksHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: Spacing.one,
+  },
+  tasksHeaderTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: Colors.light.text,
+    letterSpacing: -0.3,
+  },
+  tasksHeaderSubtitle: {
+    fontSize: 12,
+    color: Colors.light.textSecondary,
+    marginTop: 2,
+  },
+  addTaskBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.light.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radii.full,
+    ...Shadows.card,
+  },
+  addTaskBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+
+  taskList: {
+    gap: Spacing.two,
+  },
+  taskCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.light.surface,
+    borderWidth: 1,
+    borderColor: Colors.light.border,
+    borderRadius: Radii.lg,
+    padding: Spacing.three,
+    overflow: 'hidden',
+    ...Shadows.card,
+  },
+  taskCardDone: {
+    opacity: 0.65,
+  },
+  cardAccent: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 4,
+  },
+  checkArea: {
+    paddingRight: Spacing.two,
+  },
+  checkbox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: Colors.light.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.light.background,
+  },
+  checkboxDone: {
+    backgroundColor: Colors.light.primary,
+    borderColor: Colors.light.primary,
+  },
+  taskBody: {
+    flex: 1,
+    gap: 4,
+  },
+  taskTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.light.text,
+  },
+  taskTitleDone: {
+    textDecorationLine: 'line-through',
+    color: Colors.light.textSecondary,
+  },
+  taskDesc: {
+    fontSize: 12,
+    color: Colors.light.textSecondary,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
+  },
+  dueDate: {
+    fontSize: 11,
+    color: Colors.light.textSecondary,
+  },
+  dueDateOverdue: {
+    color: Colors.light.danger,
+    fontWeight: '600',
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: Spacing.one,
+  },
+  actionBtn: {
+    padding: 4,
+  },
+
+  emptyCard: {
+    padding: Spacing.four,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radii.xl,
+    gap: Spacing.two,
+  },
+  emptyIconWrap: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: 'rgba(59, 130, 246, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: Colors.light.text,
+  },
+  emptyDesc: {
+    fontSize: 13,
+    color: Colors.light.textSecondary,
+    textAlign: 'center',
+    lineHeight: 18,
+    paddingHorizontal: Spacing.two,
+  },
+  emptyAddBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.light.primary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: Radii.full,
+    marginTop: Spacing.two,
+    ...Shadows.card,
+  },
+  emptyAddBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
 });

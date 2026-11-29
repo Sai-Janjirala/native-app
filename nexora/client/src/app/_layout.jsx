@@ -8,6 +8,7 @@ import AppTabs from '@/components/app-tabs';
 import { AuthScreen } from '@/components/auth-screen';
 import { Colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { TaskProvider } from '@/context/TaskContext';
 
 class ErrorBoundary extends React.Component {
   state = { hasError: false, error: null };
@@ -67,9 +68,11 @@ export default function RootLayout() {
     <ThemeProvider value={DefaultTheme}>
       <StatusBar style="auto" />
       <AuthProvider>
-        <ErrorBoundary>
-          <RootNavigator />
-        </ErrorBoundary>
+        <TaskProvider>
+          <ErrorBoundary>
+            <RootNavigator />
+          </ErrorBoundary>
+        </TaskProvider>
       </AuthProvider>
     </ThemeProvider>
   );

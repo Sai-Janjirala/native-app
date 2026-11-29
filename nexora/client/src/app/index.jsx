@@ -1,5 +1,5 @@
-import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -17,9 +17,7 @@ import { GlassCard } from '@/components/glass-card';
 import { Icon } from '@/components/icon';
 import { ScreenHeader } from '@/components/screen-header';
 import { Colors, Radii, Shadows, Spacing } from '@/constants/theme';
-import { useAuth } from '@/context/AuthContext';
-import { syncTaskReminder } from '@/services/notifications';
-import { taskApi } from '@/services/taskApi';
+import { useTasks } from '@/hooks/use-tasks';
 import { formatDueLabel, isOverdue, startOfDay } from '@/utils/dates';
 
 const QUOTES = [
@@ -77,59 +75,17 @@ function Metric({ label, value, tone, borderTone, onPress }) {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { token } = useAuth();
-  const [stats, setStats] = useState(null);
-  const [upcoming, setUpcoming] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState('');
+  const { tasks, stats, loading, refreshing, error, refreshTasks, toggleTask } = useTasks();
   const [togglingId, setTogglingId] = useState(null);
-  const hasLoaded = useRef(false);
-  const requestId = useRef(0);
 
   const quote = QUOTES[new Date().getDate() % QUOTES.length];
-
-  const load = useCallback(async (mode = 'initial') => {
-    if (!token) return;
-
-    const id = ++requestId.current;
-    if (mode === 'refresh') setRefreshing(true);
-    else if (!hasLoaded.current) setLoading(true);
-
-    try {
-      const [dashboard, all] = await Promise.all([
-        taskApi.getDashboard(token),
-        taskApi.getAll(token),
-      ]);
-      if (requestId.current !== id) return;
-      setStats(dashboard);
-      setUpcoming(pickUpcoming(all.tasks || []));
-      setError('');
-      hasLoaded.current = true;
-    } catch (err) {
-      if (requestId.current !== id) return;
-      setError(err.message || 'Could not load your tasks.');
-    } finally {
-      if (requestId.current === id) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [token]);
-
-  useFocusEffect(
-    useCallback(() => {
-      load(hasLoaded.current ? 'silent' : 'initial');
-    }, [load])
-  );
+  const upcoming = useMemo(() => pickUpcoming(tasks), [tasks]);
 
   async function quickComplete(task) {
     if (togglingId) return;
     setTogglingId(task._id);
     try {
-      const res = await taskApi.toggle(token, task._id);
-      await syncTaskReminder(res.task);
-      await load('silent');
+      await toggleTask(task._id);
     } catch (err) {
       Alert.alert('Could not update task', err.message || 'Try again.');
     } finally {
@@ -145,7 +101,7 @@ export default function HomeScreen() {
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => load('refresh')}
+            onRefresh={refreshTasks}
             tintColor={Colors.light.primary}
           />
         }>
@@ -158,7 +114,7 @@ export default function HomeScreen() {
         {error && !stats ? (
           <GlassCard style={styles.errorBox}>
             <Text style={styles.errorText}>{error}</Text>
-            <Pressable onPress={() => load('initial')} style={styles.retryBtn}>
+            <Pressable onPress={refreshTasks} style={styles.retryBtn}>
               <Text style={styles.retryText}>Try again</Text>
             </Pressable>
           </GlassCard>
